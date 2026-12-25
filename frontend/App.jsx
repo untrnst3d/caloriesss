@@ -1,378 +1,413 @@
-import ProfilePhoto from './ProfilePhoto.jsx';
-import React, { useEffect, useState } from 'react';
-import { createRoot } from 'react-dom/client';
-import './style.css';
-import { api } from './client.js';
-import AuthGate from './Auth.jsx';
-import { getDayProgress } from './dailyGoal.js';
+import { MealTime } from './MealTime'
+import React, { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  BookOpen,
+  ShoppingBasket,
+  ChefHat,
+  Settings2,
+  Plus,
+  UserRound,
+  Trash2,
+  Pencil,
+} from 'lucide-react'
+import '@fontsource-variable/onest'
+import './style.css'
+import AuthGate from './Auth'
+import { api } from './client'
+import { demo, now, dateLabel } from './utils'
+import { Brand, Sheet, ProductList, Portion, NewProduct } from './UI'
+import { Diary } from './Diary'
+import { Recipes, Editor } from './Recipes'
+import { Profile, Settings } from './Settings'
 
-const today = new Date().toLocaleDateString('en-CA');
-const emptyProduct = { name: '', kcal: '', protein: '', fat: '', carbs: '' };
-const emptyProfile = { sex: 'female', age: '', height: '', weight: '', activity: 'low', goal: 'maintain' };
-const activityLabels = { low: 'Низкая — в основном сидя', light: 'Лёгкая — немного движения',
-  moderate: 'Средняя — регулярные нагрузки', high: 'Высокая — интенсивные нагрузки' };
-const goalLabels = { lose: 'Похудеть', maintain: 'Сохранить вес', gain: 'Набрать вес' };
-const meals = ['Завтрак', 'Обед', 'Ужин', 'Перекус'];
-
-
-function App() {
-  const [tab, setTab] = useState('Дневник');
-  const [products, setProducts] = useState([]);
-  const [productId, setProductId] = useState('');
-  const [grams, setGrams] = useState(100);
-  const [meal, setMeal] = useState('Завтрак');
-  const [day, setDay] = useState(today);
-  const [diary, setDiary] = useState({ entries: [], total: {} });
-  const [activities, setActivities] = useState({ entries: [], total: 0 });
-  const [activityName, setActivityName] = useState('');
-  const [burnedKcal, setBurnedKcal] = useState('');
-  const [portions, setPortions] = useState([]);
-  const [portionId, setPortionId] = useState('');
-  const [portionName, setPortionName] = useState('');
-  const [portionGrams, setPortionGrams] = useState(100);
-  const [newProduct, setNewProduct] = useState(emptyProduct);
-  const [search, setSearch] = useState('');
-  const [message, setMessage] = useState('');
-  const [profileForm, setProfileForm] = useState(emptyProfile);
-  const [profileData, setProfileData] = useState(null);
-  const [profileStatus, setProfileStatus] = useState('loading');
-  const [profileRequest, setProfileRequest] = useState(0);
-  const [savingProfile, setSavingProfile] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    setProfileStatus('loading');
-    api('/profile').then(data => {
-      if (cancelled) return;
-      setProfileData(data);
-      setProfileForm(data.profile || emptyProfile);
-      setProfileStatus('ready');
-    }).catch(() => {
-      if (!cancelled) setProfileStatus('error');
-    });
-    return () => { cancelled = true; };
-  }, [profileRequest]);
-
-  function changeProfile(event) {
-    const { name, value } = event.target;
-    setProfileForm(current => ({ ...current, [name]: value }));
-  }
-
-  async function saveProfile(event) {
-    event.preventDefault();
-    if (profileStatus !== 'ready' || savingProfile) return;
-    setSavingProfile(true);
-    setMessage('');
-    try {
-      const saved = await api('/profile', 'PUT', {
-        ...profileForm, age: Number(profileForm.age),
-        height: Number(profileForm.height), weight: Number(profileForm.weight),
-      });
-      setProfileData(saved);
-      setProfileForm(saved.profile);
-      setMessage('Профиль сохранён. Дневная цель пересчитана');
-    } catch (error) { setMessage(error.message); }
-    finally { setSavingProfile(false); }
-  }
-
-  useEffect(() => {
-    api('/products').then(setProducts).catch(error => setMessage(error.message));
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    setDiary({ entries: [], total: {} });
-    setActivities({ entries: [], total: 0 });
-    if (!day) return;
-    api('/diary?day=' + day).then(data => {
-      if (!cancelled) setDiary(data);
-    }).catch(error => { if (!cancelled) setMessage(error.message); });
-    api('/activities?day=' + day).then(data => {
-      if (!cancelled) setActivities(data);
-    }).catch(error => { if (!cancelled) setMessage(error.message); });
-    return () => { cancelled = true; };
-  }, [day]);
-
-  useEffect(() => {
-    if (!productId) return;
-    api('/portions?product_id=' + productId)
-      .then(setPortions).catch(error => setMessage(error.message));
-    setPortionId('');
-    setGrams(100);
-  }, [productId]);
-
-  const progress = getDayProgress(profileData?.calculation?.target_kcal, diary.total.kcal || 0);
-  const product = products.find(item => item.id === Number(productId));
-  const shownProducts = products.filter(item =>
-    item.name.toLowerCase().includes(search.toLowerCase())
-  );
-  const nutrients = product && ['kcal', 'protein', 'fat', 'carbs'].map(key =>
-    Math.round(product[key] * Number(grams || 0) / 100 * 10) / 10
-  );
-
-  async function addProduct(event) {
-    event.preventDefault();
-    try {
-      const saved = await api('/products', 'POST', {
-        name: newProduct.name,
-        kcal: Number(newProduct.kcal), protein: Number(newProduct.protein),
-        fat: Number(newProduct.fat), carbs: Number(newProduct.carbs),
-      });
-      setProducts([...products, saved].sort((a, b) => a.name.localeCompare(b.name)));
-      setProductId(String(saved.id));
-      setNewProduct(emptyProduct);
-      setMessage('Продукт сохранён');
-    } catch (error) { setMessage(error.message); }
-  }
-
-  async function addPortion(event) {
-    event.preventDefault();
-    if (!productId) return setMessage('Сначала выбери продукт');
-    try {
-      const saved = await api('/portions', 'POST', {
-        product_id: Number(productId), name: portionName, grams: Number(portionGrams),
-      });
-      setPortions([...portions, saved]);
-      setPortionId(String(saved.id));
-      setGrams(saved.grams);
-      setPortionName('');
-      setMessage('Порция сохранена');
-    } catch (error) { setMessage(error.message); }
-  }
-
-  async function addEntry(event) {
-    event.preventDefault();
-    if (!productId) return setMessage('Сначала выбери продукт');
-    try {
-      const selected = portions.find(item => item.id === Number(portionId));
-      const saved = await api('/diary', 'POST', {
-        product_id: Number(productId), day, meal, grams: Number(grams),
-        portion_name: selected ? selected.name : '',
-      });
-      setDiary(saved);
-      setMessage('Добавлено в дневник');
-    } catch (error) { setMessage(error.message); }
-  }
-
-  async function removeEntry(id) {
-    try {
-      await api('/diary/' + id, 'DELETE');
-      setDiary(await api('/diary?day=' + day));
-      setMessage('Запись удалена');
-    } catch (error) { setMessage(error.message); }
-  }
-
-  async function addActivity(event) {
-    event.preventDefault();
-    if (!activityName.trim()) return setMessage('Введи название активности');
-    try {
-      await api('/activities', 'POST', {
-        day, name: activityName.trim(), kcal: Number(burnedKcal),
-      });
-      setActivities(await api('/activities?day=' + day));
-      setActivityName('');
-      setBurnedKcal('');
-      setMessage('Активность добавлена');
-    } catch (error) { setMessage(error.message); }
-  }
-
-  async function removeActivity(id) {
-    try {
-      await api('/activities/' + id, 'DELETE');
-      setActivities(await api('/activities?day=' + day));
-      setMessage('Активность удалена');
-    } catch (error) { setMessage(error.message); }
-  }
-
-  return (
-    <main>
-      <header>
-        <h1>NutriDay</h1>
-        <p>Учёт питания</p>
-      </header>
-      <nav>
-        {['Дневник', 'Продукты', 'Профиль'].map(name =>
-          <button key={name} className={tab === name ? 'active' : ''}
-            onClick={() => { setTab(name); setMessage(''); }}>{name}</button>
-        )}
-      </nav>
-      {message && <p className="message" role="alert">{message}</p>}
-
-      {tab === 'Дневник' && <>
-        <section>
-          <h2>Дневник за день</h2>
-          <label>Дата <input type="date" required value={day}
-            onChange={event => setDay(event.target.value)} /></label>
-          <div className="daily-goal">
-            <h3>Дневная цель</h3>
-            {profileStatus === 'loading' && <p>Загружаем профиль…</p>}
-            {profileStatus === 'error' && <p>Не удалось загрузить профиль. <button
-              onClick={() => setProfileRequest(value => value + 1)}>Повторить загрузку</button></p>}
-            {profileStatus === 'ready' && (progress ? <>
-              <p>Цель: {progress.target} ккал · Съедено: {progress.eaten} ккал</p>
-              <p>{progress.remaining >= 0 ? `Осталось: ${progress.remaining}`
-                : `Выше цели на: ${Math.abs(progress.remaining)}`} ккал</p>
-              <progress aria-label="Доля дневной цели" max="100" value={progress.percent} />
-              <p className="hint">Текущая цель профиля применяется ко всем выбранным датам.
-                Тренировки не увеличивают её автоматически.</p>
-            </> : <p>Заполни анкету, чтобы увидеть дневную цель. <button
-              onClick={() => setTab('Профиль')}>Заполнить профиль</button></p>)}
-          </div>
-          <p>Всего: {diary.total.kcal || 0} ккал · Б {diary.total.protein || 0} г ·
-            Ж {diary.total.fat || 0} г · У {diary.total.carbs || 0} г</p>
-          <p>Активность за день: {activities.total} ккал (учитывается отдельно).</p>
-          {diary.entries.length === 0 && <p>За этот день пока нет записей.</p>}
-          {meals.map(name => {
-            const entries = diary.entries.filter(item => item.meal === name);
-            return entries.length > 0 && <div key={name}>
-              <h3>{name}</h3>
-              {entries.map(item => <div className="row" key={item.id}>
-                <span>{item.product_name} · {item.portion_name || item.grams + ' г'}
-                  {item.portion_name && ' (' + item.grams + ' г)'} · {item.kcal} ккал</span>
-                <button onClick={() => removeEntry(item.id)}>Удалить</button>
-              </div>)}
-            </div>;
-          })}
-        </section>
-        <section>
-          <h2>Физическая активность</h2>
-          <p>Записи за {day}. Введи название и калории с трекера вручную.</p>
-          {activities.entries.length === 0 && <p>За этот день активностей пока нет.</p>}
-          {activities.entries.map(item => <div className="row" key={item.id}>
-            <span>{item.name} · {item.kcal} ккал</span>
-            <button onClick={() => removeActivity(item.id)}>Удалить</button>
-          </div>)}
-          <form onSubmit={addActivity}>
-            <label>Активность <input required maxLength="80" value={activityName}
-              onChange={event => setActivityName(event.target.value)}
-              placeholder="Например, прогулка" /></label>
-            <label>Сожжено ккал <input required type="number" min="0.1" max="10000"
-              step="0.1" value={burnedKcal}
-              onChange={event => setBurnedKcal(event.target.value)} /></label>
-            <button type="submit" disabled={!day}>Добавить активность</button>
-          </form>
-        </section>
-        <section>
-          <h2>Добавить приём пищи</h2>
-          <form onSubmit={addEntry}>
-            <label>Приём пищи <select value={meal}
-              onChange={event => setMeal(event.target.value)}>
-              {meals.map(name => <option key={name}>{name}</option>)}
-            </select></label>
-            <label>Продукт <select value={productId} required
-              onChange={event => setProductId(event.target.value)}>
-              <option value="">Выбери продукт</option>
-              {products.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select></label>
-            {product && <>
-              <label>Порция <select value={portionId} onChange={event => {
-                const id = event.target.value;
-                setPortionId(id);
-                const found = portions.find(item => item.id === Number(id));
-                if (found) setGrams(found.grams);
-              }}>
-                <option value="">Ввести граммы вручную</option>
-                {portions.map(item => <option key={item.id} value={item.id}>
-                  {item.name} · {item.grams} г
-                </option>)}
-              </select></label>
-              <label>Граммы <input type="number" min="1" max="5000" step="0.1"
-                required value={grams} onChange={event => {
-                  setGrams(event.target.value);
-                  setPortionId('');
-                }} /></label>
-              <p>Для порции: {nutrients[0]} ккал · Б {nutrients[1]} г ·
-                Ж {nutrients[2]} г · У {nutrients[3]} г</p>
-            </>}
-            <button type="submit">Добавить в дневник</button>
-          </form>
-        </section>
-      </>}
-
-      {tab === 'Профиль' && <section>
-        <h2>Мой профиль</h2>
-        <ProfilePhoto />
-        <p>Ориентировочный расчёт для взрослых 19–78 лет. При заболеваниях,
-          беременности или кормлении цель питания нужно согласовать со специалистом.</p>
-        {profileStatus === 'loading' && <p>Загружаем профиль…</p>}
-        {profileStatus === 'error' && <p>Не удалось загрузить профиль. <button
-          onClick={() => setProfileRequest(value => value + 1)}>Повторить загрузку</button></p>}
-        <form onSubmit={saveProfile}>
-          <fieldset disabled={profileStatus !== 'ready' || savingProfile}>
-            <label>Пол для расчёта <select name="sex" value={profileForm.sex} onChange={changeProfile}>
-              <option value="female">Женский</option><option value="male">Мужской</option>
-            </select></label>
-            <label>Возраст, лет <input name="age" type="number" min="19" max="78"
-              step="1" required value={profileForm.age} onChange={changeProfile} /></label>
-            <label>Рост, см <input name="height" type="number" min="120" max="230"
-              step="0.1" required value={profileForm.height} onChange={changeProfile} /></label>
-            <label>Вес, кг <input name="weight" type="number" min="35" max="250"
-              step="0.1" required value={profileForm.weight} onChange={changeProfile} /></label>
-            <label>Уровень активности <select name="activity" value={profileForm.activity} onChange={changeProfile}>
-              {Object.entries(activityLabels).map(([value, label]) =>
-                <option key={value} value={value}>{label}</option>)}
-            </select></label>
-            <label>Цель <select name="goal" value={profileForm.goal} onChange={changeProfile}>
-              {Object.entries(goalLabels).map(([value, label]) =>
-                <option key={value} value={value}>{label}</option>)}
-            </select></label>
-            <button type="submit">{savingProfile ? 'Сохраняем…' : 'Сохранить профиль'}</button>
-          </fieldset>
-        </form>
-        {profileData?.calculation && <div className="profile-result">
-          <h3>Расчёт по сохранённой анкете</h3>
-          <p>Расход в покое: {profileData.calculation.resting_kcal} ккал.</p>
-          <p>Поддержание веса: {profileData.calculation.maintenance_kcal} ккал.</p>
-          <p><strong>Дневная цель: {profileData.calculation.target_kcal} ккал.</strong></p>
-          {profileData.calculation.minimum_applied && <p>Применён нижний порог приложения.
-            Он не заменяет индивидуальную оценку питания.</p>}
-        </div>}
-
-      </section>}
-
-      {tab === 'Продукты' && <>
-        <section>
-          <h2>Каталог</h2>
-          <p>Калории и БЖУ указаны на 100 г. Значения примерные.</p>
-          <input placeholder="Поиск продукта" value={search}
-            onChange={event => setSearch(event.target.value)} />
-          {shownProducts.map(item => <div className="row" key={item.id}>
-            <span>{item.name} · {item.kcal} ккал · Б {item.protein} ·
-              Ж {item.fat} · У {item.carbs}</span>
-            <button onClick={() => { setProductId(String(item.id)); setTab('Дневник'); }}>
-              Выбрать</button>
-          </div>)}
-        </section>
-        <section>
-          <h2>Свой продукт</h2>
-          <form onSubmit={addProduct}>
-            {Object.keys(emptyProduct).map(key => <label key={key}>
-              {{ name: 'Название', kcal: 'Ккал', protein: 'Белки', fat: 'Жиры', carbs: 'Углеводы' }[key]}
-              <input required type={key === 'name' ? 'text' : 'number'}
-                min={key === 'name' ? undefined : 0} step={key === 'name' ? undefined : '0.1'}
-                value={newProduct[key]} onChange={event => setNewProduct({
-                  ...newProduct, [key]: event.target.value,
-                })} />
-            </label>)}
-            <button type="submit">Сохранить продукт</button>
-          </form>
-        </section>
-        <section>
-          <h2>Своя порция</h2>
-          <p>Например: «Моя кружка» — 250 г. Выбери продукт в дневнике.</p>
-          <form onSubmit={addPortion}>
-            <p>Продукт: {product?.name || 'не выбран'}</p>
-            <label>Название порции <input required value={portionName}
-              onChange={event => setPortionName(event.target.value)} /></label>
-            <label>Вес в граммах <input type="number" min="1" max="5000"
-              step="0.1" required value={portionGrams}
-              onChange={event => setPortionGrams(event.target.value)} /></label>
-            <button type="submit">Сохранить порцию</button>
-          </form>
-        </section>
-      </>}
-    </main>
-  );
+const tabs = ['Дневник', 'Продукты', 'Рецепты', 'Настройки']
+const titles = {
+  time: 'Время приёма пищи',
+  profile: 'Моя анкета',
+  activity: 'Добавить активность',
+  create: 'Новый продукт',
+  edit: 'Новый рецепт',
+  confirm: 'Удалить рецепт?',
+  pick: 'Добавить еду',
 }
-
-createRoot(document.getElementById('root')).render(<AuthGate>{user => <App key={user.id} />}</AuthGate>);
+function App({ user, logout }) {
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme || 'light')
+  const [tab, setTab] = useState(0)
+  const [day, setDay] = useState(now)
+  const [daily, setDaily] = useState(null)
+  const [products, setProducts] = useState([])
+  const [recipes, setRecipes] = useState([])
+  const [profile, setProfile] = useState(null)
+  const [modal, setModal] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [retry, setRetry] = useState(0)
+  const sequence = useRef(0)
+  const working = useRef(false)
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#111a17' : '#f6f7f2'
+    try {
+      localStorage.setItem('nutriday-theme', theme)
+    } catch {}
+  }, [theme])
+  useEffect(() => {
+    if (!message) return
+    const timer = setTimeout(() => setMessage(''), 2600)
+    return () => clearTimeout(timer)
+  }, [message])
+  useEffect(() => {
+    let active = true
+    Promise.all([api('/profile'), api('/products'), api('/recipes')])
+      .then(([p, items, rs]) => {
+        if (active) {
+          setProfile(p)
+          setProducts(items.sort((a, b) => a.id - b.id))
+          setRecipes(rs)
+        }
+      })
+      .catch((e) => {
+        if (active) setError(e.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [retry])
+  async function loadDay(value) {
+    const seq = ++sequence.current
+    const [diary, activities] = await Promise.all([
+      api('/diary?day=' + value),
+      api('/activities?day=' + value),
+    ])
+    if (seq === sequence.current) setDaily({ day: value, diary, activities })
+  }
+  useEffect(() => {
+    setDaily(null)
+    loadDay(day).catch((e) => setError(e.message))
+    return () => {
+      sequence.current++
+    }
+  }, [day, retry])
+  function open(type, params = {}) {
+    setError('')
+    setModal({ type, ...params })
+  }
+  function close() {
+    setModal(null)
+    setError('')
+  }
+  function go(i) {
+    close()
+    setTab(i)
+    window.scrollTo(0, 0)
+  }
+  async function run(action) {
+    if (working.current) return
+    working.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await action()
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      working.current = false
+      setBusy(false)
+    }
+  }
+  function changeDay(value) {
+    setError('')
+    setDay(value)
+  }
+  function writeDay(path, payload) {
+    run(async () => {
+      await api(path, payload ? 'POST' : 'DELETE', payload)
+      go(0)
+      setMessage(payload ? 'Добавлено в дневник' : 'Запись удалена')
+      await loadDay(day)
+    })
+  }
+  function view(recipe, meal = 'Завтрак') {
+    open('recipe', { recipe, meal })
+  }
+  function mark(r) {
+    run(async () => {
+      const saved = !r.saved
+      await api('/recipes/' + r.id + '/bookmark?saved=' + saved, 'PUT')
+      setRecipes((rs) => rs.map((x) => (x.id === r.id ? { ...x, saved } : x)))
+    })
+  }
+  const { type, meal = 'Завтрак', recipe, product } = modal || {}
+  function saveRecipe(data) {
+    run(async () => {
+      const result = await api(
+        recipe ? '/recipes/' + recipe.id : '/recipes',
+        recipe ? 'PUT' : 'POST',
+        data,
+      )
+      go(2)
+      const updated = await api('/recipes')
+      setRecipes(updated)
+      const saved = updated.find((r) => r.id === result.id)
+      if (saved) view(saved, meal)
+    })
+  }
+  return (
+    <main aria-busy={busy}>
+      <header className="line">
+        <Brand />
+        <div className="line">
+          {demo && <span className="demo">Демо</span>}
+          <button
+            className="avatar"
+            aria-label="Моя анкета"
+            disabled={!profile || daily?.day !== day}
+            onClick={() => open('profile')}
+          >
+            <UserRound />
+            {user.username}
+          </button>
+        </div>
+      </header>
+      {error && !modal && (
+        <div role="alert" className="line">
+          {error}
+          <button
+            className="link"
+            onClick={() => {
+              setError('')
+              setRetry((n) => n + 1)
+            }}
+          >
+            Обновить
+          </button>
+        </div>
+      )}
+      {!profile || !daily || daily.day !== day ? (
+        !error && <p role="status">Загружаем дневник…</p>
+      ) : (
+        <>
+          {tab === 0 && (
+            <Diary
+              {...daily}
+              profile={profile}
+              changeDay={changeDay}
+              go={go}
+              open={open}
+              recipes={recipes}
+              view={view}
+              mark={mark}
+              remove={(kind, id) => writeDay('/' + kind + '/' + id)}
+            />
+          )}
+          {tab === 1 && (
+            <>
+              <div className="line heading">
+                <h1>Продукты</h1>
+                <button className="primary" onClick={() => open('create')}>
+                  <Plus />
+                  Свой продукт
+                </button>
+              </div>
+              <section>
+                <div className="line">
+                  <h2>Каталог</h2>
+                  <small>{products.length.toLocaleString('ru-RU')} позиций</small>
+                </div>
+                <ProductList products={products} choose={(p) => open('product', { product: p })} />
+              </section>
+            </>
+          )}
+          {tab === 2 && (
+            <Recipes recipes={recipes} open={view} mark={mark} create={() => open('edit')} />
+          )}
+          {tab === 3 && <Settings {...{ theme, setTheme, user, logout, run, open }} />}
+          <nav aria-label="Разделы">
+            {tabs.map((name, i) => {
+              const Icon = [BookOpen, ShoppingBasket, ChefHat, Settings2][i]
+              return (
+                <button key={name} aria-current={tab === i ? 'page' : undefined} onClick={() => go(i)}>
+                  <Icon />
+                  {name}
+                </button>
+              )
+            })}
+          </nav>
+          {modal && (
+            <Sheet
+              key={type}
+              title={
+                type === 'edit' && recipe
+                  ? 'Изменить рецепт'
+                  : titles[type] || product?.name || recipe?.title
+              }
+              close={() => {
+                if (!working.current) close()
+              }}
+            >
+              <fieldset disabled={busy}>
+                {type === 'time' && (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      const meal_time = event.target.elements.meal_time.value || null
+                      run(async () => {
+                        await api('/diary/' + modal.entry.id + '/time', 'PATCH', { meal_time })
+                        close()
+                        await loadDay(day)
+                        setMessage(meal_time ? 'Время сохранено' : 'Время убрано')
+                      })
+                    }}
+                  >
+                    <h3>{modal.entry.product_name}</h3>
+                    <small>
+                      {modal.entry.meal} · {dateLabel(day)}
+                    </small>
+                    <MealTime initial={modal.entry.meal_time || ''} today={day === now()} />
+                    <button className="primary">Сохранить</button>
+                  </form>
+                )}
+                {type === 'profile' && (
+                  <Profile
+                    data={profile}
+                    save={(p) =>
+                      run(async () => {
+                        const saved = await api('/profile', 'PUT', p)
+                        setProfile(saved)
+                        close()
+                        setMessage('Цель на день · ' + saved.calculation.target_kcal + ' ккал')
+                      })
+                    }
+                  />
+                )}
+                {type === 'activity' && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      const { name, kcal } = Object.fromEntries(new FormData(e.target))
+                      writeDay('/activities', { day, name, kcal: +kcal })
+                    }}
+                  >
+                    <label>
+                      Занятие · {dateLabel(day)}
+                      <input name="name" required maxLength={80} placeholder="Прогулка" />
+                    </label>
+                    <label>
+                      Расход, ккал
+                      <input name="kcal" type="number" step="any" min=".1" max="10000" required />
+                    </label>
+                    <button className="primary">Добавить</button>
+                  </form>
+                )}
+                {type === 'pick' && (
+                  <>
+                    <div className="line">
+                      <h3>
+                        {meal} · {dateLabel(day)}
+                      </h3>
+                      <button className="link" onClick={() => open('create', { meal })}>
+                        <Plus />
+                        Свой продукт
+                      </button>
+                    </div>
+                    <details>
+                      <summary>Выбрать рецепт</summary>
+                      {recipes.map((r) => (
+                        <button key={r.id} className="item" onClick={() => view(r, meal)}>
+                          {r.title}
+                        </button>
+                      ))}
+                    </details>
+                    <ProductList
+                      compact
+                      products={products}
+                      choose={(p) => open('product', { product: p, meal })}
+                    />
+                  </>
+                )}
+                {type === 'create' && (
+                  <NewProduct
+                    save={(data) =>
+                      run(async () => {
+                        const p = await api('/products', 'POST', data)
+                        setProducts([p, ...products])
+                        open('product', { product: p, meal })
+                      })
+                    }
+                  />
+                )}
+                {type === 'edit' && <Editor recipe={recipe} products={products} save={saveRecipe} />}
+                {(type === 'product' || type === 'recipe') && (
+                  <>
+                    {recipe?.mine && (
+                      <div className="line">
+                        <button className="link" onClick={() => open('edit', { recipe, meal })}>
+                          <Pencil />
+                          Изменить
+                        </button>
+                        <button
+                          className="link danger"
+                          onClick={() => open('confirm', { recipe, meal })}
+                        >
+                          <Trash2 />
+                          Удалить
+                        </button>
+                      </div>
+                    )}
+                    <Portion
+                      {...{ product, recipe, meal, day, run }}
+                      save={(data) =>
+                        writeDay(recipe ? '/recipes/' + recipe.id + '/diary' : '/diary', data)
+                      }
+                    />
+                  </>
+                )}
+                {type === 'confirm' && (
+                  <>
+                    <p>«{recipe.title}» исчезнет из книги рецептов. Записи в дневнике сохранятся.</p>
+                    <div className="pair">
+                      <button className="chip" onClick={() => view(recipe, meal)}>
+                        Отмена
+                      </button>
+                      <button
+                        className="primary"
+                        onClick={() =>
+                          run(async () => {
+                            await api('/recipes/' + recipe.id, 'DELETE')
+                            setRecipes(recipes.filter((r) => r.id !== recipe.id))
+                            close()
+                          })
+                        }
+                      >
+                        Удалить
+                      </button>
+                    </div>
+                  </>
+                )}
+              </fieldset>
+              {error && <p role="alert">{error}</p>}
+            </Sheet>
+          )}
+        </>
+      )}
+      {message && (
+        <div className="toast" role="status">
+          {message}
+        </div>
+      )}
+    </main>
+  )
+}
+try {
+  document.documentElement.dataset.theme =
+    localStorage.getItem('nutriday-theme') === 'dark' ? 'dark' : 'light'
+} catch {}
+createRoot(document.getElementById('root')).render(
+  demo ? (
+    <App user={{ username: 'Саша' }} />
+  ) : (
+    <AuthGate>{(user, logout) => <App key={user.id} user={user} logout={logout} />}</AuthGate>
+  ),
+)
