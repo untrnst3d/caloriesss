@@ -8,10 +8,10 @@ from app import app
 def check():
     headers={'Origin':'https://demo.example','X-NutriDay':'1'}
     with TestClient(app,base_url='https://demo.example',headers=headers) as a, TestClient(app,base_url='https://demo.example',headers=headers) as b:
-        cred={'username':'regression_a','password':'password-123'}
+        cred={'username':'regression_a','password':'test-password-123'}
         assert a.post('/api/auth/register',json=cred).status_code==201
         assert b.post('/api/auth/register',json=cred).status_code==409
-        assert b.post('/api/auth/register',json={'username':'regression_b','password':'password-456'}).status_code==201
+        assert b.post('/api/auth/register',json={'username':'regression_b','password':'test-password-456'}).status_code==201
         assert b.post('/api/auth/login',json={'username':'regression_a','password':'wrong-password'}).status_code==401
         r=a.post('/api/products',json={'name':'Тест 100% ?','kcal':123.4,'protein':5.6,'fat':7.8,'carbs':9.1})
         assert r.status_code==201,r.text
@@ -45,3 +45,4 @@ def check():
     print('Products, portions, diary math, activities, profile, ownership, validation: OK')
 
 if __name__=='__main__': check()
+
