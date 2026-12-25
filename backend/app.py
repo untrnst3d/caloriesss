@@ -1,23 +1,32 @@
 import os
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
+import recipes
 from account import router as account_router
 from datetime import date
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Depends
-from database import query, init_db
+from database import connection, query, init_db
 from security import router, current_user, protect_requests
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="NutriDay")
 app.include_router(router)
+app.include_router(recipes.router)
 app.include_router(account_router)
 app.middleware("http")(protect_requests)
 
 
-class Product(BaseModel):
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request, exc):
+    return JSONResponse({"detail": "Проверь заполнение полей и допустимые значения"}, status_code=422)
+
+
+class Product(BaseModel, str_strip_whitespace=True):
     name: str = Field(min_length=1, max_length=80)
     kcal: float = Field(ge=0, le=1000)
     protein: float = Field(ge=0, le=100)
@@ -25,13 +34,13 @@ class Product(BaseModel):
     carbs: float = Field(ge=0, le=100)
 
 
-class Portion(BaseModel):
+class Portion(BaseModel, str_strip_whitespace=True):
     product_id: int
     name: str = Field(min_length=1, max_length=50)
     grams: float = Field(gt=0, le=5000)
 
 
-class DiaryEntry(BaseModel):
+class DiaryEntry(recipes.MealTime):
     product_id: int
     day: date
     meal: str = Field(pattern="^(Завтрак|Обед|Ужин|Перекус)$")
@@ -75,11 +84,12 @@ def calculate_goal(profile: Profile):
 
 
 init_db()
+recipes.install()
 
 
 @app.get("/api/products")
 def get_products(user=Depends(current_user)):
-    return query("SELECT * FROM products WHERE is_builtin = 1 OR user_id = ? ORDER BY name", (user["id"],))
+    return query("SELECT * FROM products WHERE is_builtin = 1 OR (is_builtin = 0 AND user_id = ?) ORDER BY name", (user["id"],))
 
 
 @app.post("/api/products", status_code=201)
@@ -98,7 +108,7 @@ def get_portions(product_id: int, user=Depends(current_user)):
 
 @app.post("/api/portions", status_code=201)
 def add_portion(portion: Portion, user=Depends(current_user)):
-    if not query("SELECT id FROM products WHERE id = ? AND (is_builtin = 1 OR user_id = ?)", (portion.product_id, user["id"])):
+    if not query("SELECT id FROM products WHERE id = ? AND (is_builtin = 1 OR (is_builtin = 0 AND user_id = ?))", (portion.product_id, user["id"])):
         raise HTTPException(404, "Продукт не найден")
     item = query(
         "INSERT INTO portions (product_id, name, grams, user_id) VALUES (?, ?, ?, ?) RETURNING *",
@@ -125,20 +135,33 @@ def get_diary(day: date, user=Depends(current_user)):
 
 @app.post("/api/diary", status_code=201)
 def add_diary(entry: DiaryEntry, user=Depends(current_user)):
-    if not query("SELECT id FROM products WHERE id = ? AND (is_builtin = 1 OR user_id = ?)", (entry.product_id, user["id"])):
+    if not query("SELECT id FROM products WHERE id = ? AND (is_builtin = 1 OR (is_builtin = 0 AND user_id = ?))", (entry.product_id, user["id"])):
         raise HTTPException(404, "Продукт не найден")
     query(
-        "INSERT INTO diary (product_id, day, meal, grams, portion_name, user_id) VALUES (?, ?, ?, ?, ?, ?)",
-        (entry.product_id, entry.day.isoformat(), entry.meal, entry.grams, entry.portion_name, user["id"]),
+        "INSERT INTO diary (product_id, day, meal, grams, portion_name, user_id, meal_time) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (entry.product_id, entry.day.isoformat(), entry.meal, entry.grams, entry.portion_name, user["id"], entry.meal_time),
     )
     return get_diary(entry.day, user)
 
 
+@app.patch("/api/diary/{entry_id}/time")
+def edit_time(entry_id: int, data: recipes.MealTime, user=Depends(current_user)):
+    if 'meal_time' not in data.model_fields_set:
+        raise HTTPException(422, 'Укажи время или очисти поле')
+    rows = query("UPDATE diary SET meal_time=? WHERE id=? AND user_id=? RETURNING id, meal_time",
+                 (data.meal_time, entry_id, user['id']))
+    if not rows:
+        raise HTTPException(404, 'Запись не найдена')
+    return rows[0]
+
+
 @app.delete("/api/diary/{entry_id}")
 def delete_diary(entry_id: int, user=Depends(current_user)):
-    if not query("SELECT id FROM diary WHERE id = ? AND user_id = ?", (entry_id, user["id"])):
-        raise HTTPException(404, "Запись не найдена")
-    query("DELETE FROM diary WHERE id = ? AND user_id = ?", (entry_id, user["id"]))
+    with connection() as db:
+        row = db.execute("DELETE FROM diary WHERE id=? AND user_id=? RETURNING product_id", (entry_id, user["id"])).fetchone()
+        if not row:
+            raise HTTPException(404, "Запись не найдена")
+        db.execute("DELETE FROM products WHERE id=? AND user_id=? AND is_builtin=-1", (row["product_id"], user["id"]))
     return {"ok": True}
 
 
@@ -202,3 +225,5 @@ if frontend_dist.is_dir():
     app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")
 elif os.environ.get("APP_ENV") == "production":
     raise RuntimeError("Frontend build is missing: run npm ci and npm run build")
+
+

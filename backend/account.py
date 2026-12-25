@@ -22,7 +22,7 @@ def get_account(user=Depends(current_user)):
     return account_data(user)
 
 
-def make_avatar(raw):
+def prepare_photo(raw, *, avatar=False):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter('error', Image.DecompressionBombWarning)
@@ -33,7 +33,11 @@ def make_avatar(raw):
                 fixed = ImageOps.exif_transpose(source).convert('RGBA')
                 background = Image.new('RGB', fixed.size, 'white')
                 background.paste(fixed, mask=fixed.getchannel('A'))
-                thumb = ImageOps.fit(background, (512, 512), method=Image.Resampling.LANCZOS)
+                if avatar:
+                    thumb = ImageOps.fit(background, (512, 512), method=Image.Resampling.LANCZOS)
+                else:
+                    background.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+                    thumb = background
                 output = io.BytesIO()
                 thumb.save(output, format='JPEG', quality=86)
                 return output.getvalue()
@@ -48,7 +52,7 @@ async def upload_avatar(request: Request, user=Depends(current_user)):
         body.extend(chunk)
         if len(body) > MAX_BYTES:
             raise HTTPException(413, 'Фото должно быть не больше 5 МБ')
-    avatar = await run_in_threadpool(make_avatar, bytes(body))
+    avatar = await run_in_threadpool(prepare_photo, bytes(body), avatar=True)
     version = hashlib.sha256(avatar).hexdigest()[:16]
     await run_in_threadpool(query, 'UPDATE users SET avatar=?, avatar_version=? WHERE id=?', (avatar, version, user['id']))
     return await run_in_threadpool(account_data, user)
@@ -66,3 +70,4 @@ def get_avatar(user=Depends(current_user)):
 def delete_avatar(user=Depends(current_user)):
     query("UPDATE users SET avatar=NULL, avatar_version='' WHERE id=?", (user['id'],))
     return account_data(user)
+
